@@ -10,12 +10,15 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "The Steelbore theme tokens (Standard §11.1) for Vacuum's TUI."
+description = "Steelbore palette family (Standard §11) and system-theme resolution (§11.6) for Vacuum."
 keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
 ratatui.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

@@ -92,6 +92,13 @@ pub struct GlobalArgs {
     /// `SPACECRAFT_TERM_PROTOCOLS` name by name.
     #[arg(long, global = true, value_name = "LIST", allow_hyphen_values = true)]
     pub term_protocols: Option<String>,
+
+    /// Color theme slug for the TUI, e.g. `tokyonight` (Standard §11.6).
+    /// Defaults to the system theme: `SPACECRAFT_THEME`, then
+    /// `~/.config/steelbore/theme.toml`, then `/etc/steelbore/theme.toml`.
+    /// `vacuum describe` lists the slugs.
+    #[arg(long, global = true, value_name = "SLUG")]
+    pub theme: Option<String>,
 }
 
 /// Output format selector.

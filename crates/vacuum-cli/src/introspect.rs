@@ -233,13 +233,19 @@ fn command_schema() -> Value {
                             "type": "string",
                             "pattern": "^\\s*([+-]?(keyboard|graphics|animation|clipboard|clipboard-rich|progress|pointer|all)\\s*(,\\s*|$))*$",
                             "description": "Terminal protocol overrides, e.g. -all or -keyboard,+progress. Beats SPACECRAFT_TERM_PROTOCOLS name by name."
+                        },
+                        "theme": {
+                            "type": "string",
+                            "enum": theme_slugs(true),
+                            "description": "Color theme slug (Standard §11.6). Defaults to SPACECRAFT_THEME, then the steelbore theme.toml declaration, then steelbore."
                         }
                     }
                 },
                 "examples": [
                     "vacuum tui",
                     "vacuum tui /spacecraft-software --root ~/code",
-                    "vacuum tui --accessible --term-protocols=-progress"
+                    "vacuum tui --accessible --term-protocols=-progress",
+                    "vacuum tui --theme tokyonight"
                 ]
             }
         ]
@@ -278,6 +284,36 @@ fn term_protocols_manifest() -> Value {
     })
 }
 
+/// Theme slugs from the vendored palette contract; `explicit` adds the
+/// fidelity palettes, which only `--theme` and the config file may name.
+fn theme_slugs(explicit: bool) -> Vec<String> {
+    vacuum_theme::Registry::embedded()
+        .map(|registry| {
+            let mut slugs = registry.selectable();
+            if explicit {
+                slugs.extend_from_slice(registry.fidelity());
+            }
+            slugs
+        })
+        .unwrap_or_default()
+}
+
+/// How the TUI picks its colors (Standard §11.6.3).
+fn theme_manifest() -> Value {
+    json!({
+        "default": vacuum_theme::PROJECT_THEME,
+        "flag": "--theme",
+        "config": "[theme] name",
+        "env": "SPACECRAFT_THEME",
+        "declaration_files": ["$XDG_CONFIG_HOME/steelbore/theme.toml", "/etc/steelbore/theme.toml"],
+        "base_precedence": ["--theme", "[theme] name", "SPACECRAFT_THEME", "declaration active", "default"],
+        "variant_precedence": ["pinned slug", "NO_COLOR / --no-color => steelbore-mono", "accessible mode => <base>-high-contrast", "declaration high-contrast => <base>-high-contrast"],
+        "slugs": theme_slugs(false),
+        "explicit_only": vacuum_theme::Registry::embedded().map(|registry| registry.fidelity().to_vec()).unwrap_or_default(),
+        "unknown_slug": "skipped with a warning; resolution falls to the next source"
+    })
+}
+
 /// Run `vacuum describe`: a capability manifest, enveloped like any data command.
 pub fn run_describe(mode: OutputMode, command_line: &str) -> CliResult<()> {
     let manifest = json!({
@@ -287,6 +323,7 @@ pub fn run_describe(mode: OutputMode, command_line: &str) -> CliResult<()> {
         "categories": category_slugs(),
         "cleaners": cleaner_manifest(),
         "term_protocols": term_protocols_manifest(),
+        "theme": theme_manifest(),
         "accessibility": {
             "flag": "--accessible",
             "off_flag": "--no-accessible",

@@ -94,6 +94,11 @@ kitty keyboard protocol and tab/taskbar progress (OSC 9;4). Nothing is sent to a
 that does not support it; `--term-protocols=-all` turns all of it off. `--accessible` (or
 `SPACECRAFT_A11Y=1`) replaces the spinner with static progress text.
 
+The TUI follows the system theme (Standard §11.6): `SPACECRAFT_THEME`, then the
+`steelbore/theme.toml` declaration that Steelbore OS Bravais writes, so `theme set <slug>`
+recolors Vacuum too. `--theme <slug>` or `[theme] name = "<slug>"` in the config file
+overrides it; `vacuum describe --json` lists the slugs.
+
 ## Install
 
 > Do **not** run `cargo install vacuum`. An unrelated crates.io crate holds that

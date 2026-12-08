@@ -301,6 +301,10 @@ Turn accessible mode on or off for the interactive frontend, overriding
 Force terminal protocols on or off for the interactive frontend, for example
 @samp{--term-protocols=-all} or @samp{--term-protocols=-keyboard,+progress}.
 @xref{Terminal protocols}.
+
+@item --theme @var{slug}
+Draw the interactive frontend in this theme, for example @samp{--theme
+tokyonight}, instead of the system theme. @xref{Colors and themes}.
 @end table
 
 Timestamps in JSON output are always ISO@tie{}8601 UTC with a mandatory @code{Z}
@@ -322,7 +326,8 @@ stale_days = 30
 
 An @code{[accessibility]} table with @code{enabled = true} turns accessible
 mode on; @code{enabled = false} keeps it off even when a hint would turn it on
-(@pxref{Accessible mode}).
+(@pxref{Accessible mode}). A @code{[theme]} table with @code{name =
+"@var{slug}"} picks the frontend's theme (@pxref{Colors and themes}).
 
 The @code{stale_days} key sets how long a build artifact must go untouched
 before it counts as stale, and defaults to 30. It is overridden by
@@ -503,6 +508,52 @@ The frontend still redraws the screen. For a fully linear, screen-reader
 friendly path, use the non-interactive commands, which cover every operation
 the frontend offers: @command{vacuum list} to review and @command{vacuum clean}
 to act (@pxref{Subcommands}).
+
+@node Colors and themes
+@section Colors and themes
+
+The frontend follows the system theme (Standard @t{§11.6}). On Steelbore OS
+Bravais, @samp{theme set @var{slug}} followed by a rebuild changes it for every
+program at once, Vacuum included. Vacuum reads only the theme's name; the
+colors come from its own copy of the Steelbore palette contract.
+
+The base palette is the first usable slug from:
+
+@enumerate
+@item
+@option{--theme @var{slug}};
+@item
+@code{name} in the @code{[theme]} table of the configuration file;
+@item
+@env{SPACECRAFT_THEME};
+@item
+@code{active} in @file{$XDG_CONFIG_HOME/steelbore/theme.toml}, then in
+@file{/etc/steelbore/theme.toml};
+@item
+@code{steelbore} (Steelbore Modern), Vacuum's own palette.
+@end enumerate
+
+A variant of that palette is then chosen:
+
+@enumerate
+@item
+a slug that already names a variant (such as @code{tokyonight-high-contrast}
+or @code{steelbore-mono}) is used as written;
+@item
+with color off (@env{NO_COLOR}, @option{--no-color}, @samp{--color never}),
+@code{steelbore-mono}, which uses your terminal's own sixteen colors;
+@item
+in accessible mode (@pxref{Accessible mode}), the palette's
+@code{-high-contrast} sibling;
+@item
+with @code{high-contrast = true} in a declaration file, the same sibling.
+@end enumerate
+
+An unknown slug is skipped with a warning, and the next source decides; a bad
+theme never stops Vacuum from starting. The Solarized palettes are accepted
+only from @option{--theme} or the configuration file.
+@samp{vacuum describe --json} lists every slug, and @option{--verbose} reports
+the theme in use and what chose it.
 
 @node Output Modes
 @chapter Output Modes
