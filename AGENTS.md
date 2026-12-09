@@ -23,7 +23,7 @@ removal.
 ## Layout
 - `crates/vacuum-core` — scan engine, `Cleaner` trait, `Deleter`, safety guards (`#![forbid(unsafe_code)]`).
 - `crates/vacuum-cleaners` — the four cleaner catalogs.
-- `crates/vacuum-theme` — `steelbore` theme tokens (§11.1).
+- `crates/vacuum-theme` — Steelbore palette family + §11.6 system-theme resolution.
 - `crates/vacuum-cli` — binary `vacuum`: scan/list/clean + JSON envelope.
 - `crates/vacuum-tui` — ratatui frontend.
 
@@ -43,8 +43,11 @@ removal.
 - `thiserror` in libs, `anyhow` in the binary; no `unwrap`/`expect` on fallible input.
 - `jiff`, UTC `Z` only, for all timestamps (§14).
 - Concurrency designed-in: parallel scan via `jwalk` (§3.2).
-- Colors only via the `steelbore` theme; Void Navy `#000027` background
-  (§11/§11.1). No bare hex.
+- Colors only via `vacuum_theme::Theme` role tokens (§11.1). No bare hex: values
+  come from `crates/vacuum-theme/assets/steelbore.toml`, a byte-for-byte copy of the
+  `steelbore-color-palette` skill's file. Refresh it by copying, never by hand-editing.
+  Vacuum's own palette (§11.4) is `steelbore` (Modern). Text sits on the canvas, never
+  on a surface token (§11.0.1 restricted pairings).
 - Keybindings: CUA + vim `hjkl` (§10). PFA: zero telemetry (§9).
 
 ## CLI conformance (the CLI Standard)
@@ -63,13 +66,23 @@ removal.
   `event::poll`. Restore (keyboard pop, progress clear) runs on exit, panic (hook chained
   ahead of ratatui's), and SIGTERM/SIGHUP/SIGINT (flag polled each tick). Override:
   `--term-protocols` beats `SPACECRAFT_TERM_PROTOCOLS` name by name.
+- Theme (§11.6, Standard v2.17): base = `--theme` > config `[theme] name` > `active` in
+  `$XDG_CONFIG_HOME/steelbore/theme.toml` > `SPACECRAFT_THEME` > `active` in
+  `/etc/steelbore/theme.toml` > `steelbore`. Overlay = pinned variant slug (only from the
+  deciding source, and only if it is the flag, config, per-user file, or `SPACECRAFT_THEME`;
+  a variant slug in the system file just names the palette) > no color ⇒ `steelbore-mono` >
+  accessible mode ⇒ `<base>-high-contrast` > declared `high-contrast` > base. A palette with
+  no sibling (Solarized, mono) gets `steelbore-mono` from either high-contrast signal.
+  Text uses `Theme::accent_text()`, never raw `accent`: Steelbore Blue's accent is below
+  4.5:1 and restricted to non-text UI. Unknown slugs fall
+  through with a `[WARN]`, never an error. Fidelity (Solarized) slugs only from flag/config.
 - Accessible mode (§18.1): `--accessible`/`--no-accessible` > `SPACECRAFT_A11Y` >
-  config `[accessibility] enabled` > hints `NO_COLOR`/`TERM=dumb`; off by default. Today it
-  only swaps the spinner for static percent text — the §18.2.3 linear TUI mode and the
-  high-contrast theme are not implemented yet.
+  config `[accessibility] enabled` > hints `NO_COLOR`/`TERM=dumb`; off by default. It swaps
+  the spinner for static percent text and selects the `-high-contrast` theme sibling; the
+  §18.2.3 linear TUI mode is not implemented yet.
 - Global flags: `--json` / `--format {human,json,jsonl,explore}`, `--fields`, `--apply`,
   `--purge`, `--yes`/`--force`, `--verbose`/`-v`, `--quiet`/`-q`, `--color`, `--no-color`,
-  `--config <path>`, `--accessible`/`--no-accessible`, `--term-protocols <list>`.
+  `--config <path>`, `--accessible`/`--no-accessible`, `--term-protocols <list>`, `--theme <slug>`.
 - Config (scanning commands `scan`/`list`/`clean`/`tui`; `empty-trash` exempt): default roots
   come from `--config`/`VACUUM_CONFIG` (TOML, `roots = [...]`), else
   `$XDG_CONFIG_HOME/vacuum/config.toml`. Precedence for default roots:

@@ -45,6 +45,18 @@ pub struct Config {
     /// The `[accessibility]` table (Standard §18.1, source 3).
     #[serde(default)]
     pub accessibility: AccessibilityConfig,
+    /// The `[theme]` table (Standard §11.6.3, stage 1 source 1).
+    #[serde(default)]
+    pub theme: ThemeConfig,
+}
+
+/// The `[theme]` table.
+#[derive(Debug, Default, Deserialize)]
+pub struct ThemeConfig {
+    /// A theme slug, e.g. `tokyonight`. Beats the declaration files and
+    /// `SPACECRAFT_THEME`; `--theme` beats it.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// The `[accessibility]` table.
@@ -127,6 +139,8 @@ pub struct Settings {
     pub stale_days: u64,
     /// The config file's accessible-mode setting, if it has one.
     pub accessible: Option<bool>,
+    /// The config file's theme slug, if it has one.
+    pub theme: Option<String>,
 }
 
 /// Resolve the settings used when the command line does not override them.
@@ -168,6 +182,7 @@ pub fn settings(explicit_config: Option<&Path>) -> CliResult<Settings> {
         roots,
         stale_days: config.stale_days.unwrap_or(DEFAULT_STALE_DAYS),
         accessible: config.accessibility.enabled,
+        theme: config.theme.name,
     })
 }
 

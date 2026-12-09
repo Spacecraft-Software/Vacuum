@@ -51,7 +51,7 @@ use vacuum_cleaners::all_cleaners;
 use vacuum_core::{
     Action, Candidate, Category, DeleteMode, Deleter, ScanContext, Target, human_bytes, total_bytes,
 };
-use vacuum_theme::Steelbore;
+pub use vacuum_theme::Theme;
 
 use crate::protocols::ProgressState;
 pub use crate::protocols::{Protocol, ProtocolOverrides, ProtocolReport};
@@ -86,6 +86,8 @@ pub struct TuiOptions {
     pub protocols: ProtocolOverrides,
     /// Deadline for the startup capability probe.
     pub probe_timeout: Duration,
+    /// The colors, resolved by the caller from the system theme (§11.6).
+    pub theme: Theme,
 }
 
 impl Default for TuiOptions {
@@ -95,6 +97,7 @@ impl Default for TuiOptions {
             agent: false,
             protocols: ProtocolOverrides::default(),
             probe_timeout: DEFAULT_PROBE_TIMEOUT,
+            theme: Theme::default(),
         }
     }
 }
@@ -114,7 +117,7 @@ pub fn run(roots: Vec<PathBuf>, options: &TuiOptions) -> anyhow::Result<Protocol
     // before the first `event::poll`, so crossterm never sees the replies.
     let term = TermSession::start(options);
     let report = term.report().clone();
-    let mut app = App::new(roots, term, options.accessible);
+    let mut app = App::new(roots, term, options.accessible, options.theme.clone());
     let result = app.event_loop(&mut terminal);
     // Protocol modes first (the keyboard stack lives on the alternate screen),
     // then ratatui leaves the alternate screen and raw mode.
@@ -268,10 +271,12 @@ struct App {
     term: TermSession,
     /// Standard §18 accessible mode: static progress text, no spinner.
     accessible: bool,
+    /// The resolved system theme.
+    theme: Theme,
 }
 
 impl App {
-    fn new(roots: Vec<PathBuf>, term: TermSession, accessible: bool) -> Self {
+    fn new(roots: Vec<PathBuf>, term: TermSession, accessible: bool, theme: Theme) -> Self {
         let mut app = Self {
             delete_roots: roots.clone(),
             roots,
@@ -286,6 +291,7 @@ impl App {
             status: "Scanning…".to_owned(),
             term,
             accessible,
+            theme,
         };
         app.start_scan(Some(READY.to_owned()));
         app
@@ -708,9 +714,7 @@ impl App {
 
     fn draw(&self, frame: &mut Frame) {
         let area = frame.area();
-        let base = Style::new()
-            .bg(Steelbore::BACKGROUND)
-            .fg(Steelbore::FOREGROUND);
+        let base = self.theme.base();
         frame.render_widget(Block::new().style(base), area);
 
         let chunks = Layout::vertical([
@@ -720,8 +724,8 @@ impl App {
         ])
         .split(area);
 
-        let title =
-            Paragraph::new("Vacuum — disk-space recovery").style(base.fg(Steelbore::ACCENT).bold());
+        let title = Paragraph::new("Vacuum — disk-space recovery")
+            .style(base.fg(self.theme.accent_text()).bold());
         frame.render_widget(title, chunks[0]);
 
         let items: Vec<ListItem> = self
@@ -729,11 +733,9 @@ impl App {
             .iter()
             .map(|row| self.row_item(row, base))
             .collect();
-        let list = List::new(items).style(base).highlight_style(
-            Style::new()
-                .bg(Steelbore::FOREGROUND)
-                .fg(Steelbore::BACKGROUND),
-        );
+        let list = List::new(items)
+            .style(base)
+            .highlight_style(self.theme.highlight());
         let mut state = ListState::default();
         state.select(Some(self.cursor));
         frame.render_stateful_widget(list, chunks[1], &mut state);
@@ -742,7 +744,7 @@ impl App {
 
         // A running job takes the screen; the picker cannot be open during one.
         if let Some(job) = self.job.as_ref() {
-            Self::draw_progress(frame, job, base, self.accessible);
+            Self::draw_progress(frame, job, &self.theme, self.accessible);
         } else if let Some(picker) = self.picker.as_ref() {
             self.draw_picker(frame, picker, base);
         }
@@ -752,7 +754,7 @@ impl App {
         match row {
             Row::Header { title, total } => {
                 ListItem::new(Line::from(format!("▸ {title}  ({})", human_bytes(*total))))
-                    .style(base.fg(Steelbore::ACCENT).bold())
+                    .style(base.fg(self.theme.accent_text()).bold())
             }
             Row::Item { index } => {
                 let candidate = &self.candidates[*index];
@@ -763,7 +765,7 @@ impl App {
                     human_bytes(candidate.bytes)
                 };
                 let style = if self.selected[*index] {
-                    base.fg(Steelbore::SUCCESS)
+                    base.fg(self.theme.success)
                 } else {
                     base
                 };
@@ -778,9 +780,9 @@ impl App {
 
     fn footer(&self, base: Style) -> Paragraph<'static> {
         let mode = if self.purge {
-            Line::from("Mode: PURGE (permanent)").style(base.fg(Steelbore::ERROR).bold())
+            Line::from("Mode: PURGE (permanent)").style(base.fg(self.theme.error).bold())
         } else {
-            Line::from("Mode: TRASH (recoverable)").style(base.fg(Steelbore::INFO))
+            Line::from("Mode: TRASH (recoverable)").style(base.fg(self.theme.structure))
         };
         let selection = Line::from(format!(
             "Selected: {} item(s), ~{}",
@@ -790,7 +792,7 @@ impl App {
         let keys = Line::from(
             "↑/↓ move · space toggle · a all · y copy · r roots · p purge · enter apply · q quit",
         )
-        .style(base.fg(Steelbore::ACCENT));
+        .style(base.fg(self.theme.accent_text()));
         let status = if self.confirming {
             let verb = if self.purge {
                 "permanently delete"
@@ -801,16 +803,17 @@ impl App {
                 "Confirm: press y to {verb} {} selected item(s), any other key to cancel",
                 self.selected_count()
             ))
-            .style(base.fg(Steelbore::ERROR).bold())
+            .style(base.fg(self.theme.error).bold())
         } else {
-            Line::from(self.status.clone()).style(base.fg(Steelbore::FOREGROUND))
+            Line::from(self.status.clone()).style(base.fg(self.theme.foreground))
         };
 
         Paragraph::new(vec![mode, selection, keys, status]).style(base)
     }
 
     /// Render the progress overlay for the active background job.
-    fn draw_progress(frame: &mut Frame, job: &Job, base: Style, accessible: bool) {
+    fn draw_progress(frame: &mut Frame, job: &Job, theme: &Theme, accessible: bool) {
+        let base = theme.base();
         // 60% wide, 30% tall: a compact band centered over the list.
         let area = centered_rect(60, 30, frame.area());
         frame.render_widget(Clear, area);
@@ -822,7 +825,9 @@ impl App {
         let block = Block::new()
             .borders(Borders::ALL)
             .title(title)
-            .style(base.fg(Steelbore::ACCENT));
+            .style(base)
+            .border_style(base.fg(theme.border))
+            .title_style(base.fg(theme.accent_text()).bold());
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
@@ -845,7 +850,7 @@ impl App {
             format!("{}  {}", SPINNER[job.frame % SPINNER.len()], job.phase)
         };
         frame.render_widget(
-            Paragraph::new(phase).style(base.fg(Steelbore::INFO)),
+            Paragraph::new(phase).style(base.fg(theme.structure)),
             chunks[0],
         );
 
@@ -862,28 +867,24 @@ impl App {
 
                 let ratio = progress_ratio(job.done, job.total, job.reclaimed, job.total_bytes);
                 let gauge = Gauge::default()
-                    .gauge_style(
-                        Style::new()
-                            .fg(Steelbore::SUCCESS)
-                            .bg(Steelbore::BACKGROUND),
-                    )
+                    .gauge_style(base.fg(theme.success))
                     .ratio(ratio);
                 frame.render_widget(gauge, chunks[2]);
 
                 frame.render_widget(
-                    Paragraph::new("esc to cancel").style(base.fg(Steelbore::ACCENT)),
+                    Paragraph::new("esc to cancel").style(base.fg(theme.accent_text())),
                     chunks[3],
                 );
             }
             JobKind::Scan => {
                 if let Some(note) = job.note.as_ref() {
                     frame.render_widget(
-                        Paragraph::new(note.clone()).style(base.fg(Steelbore::ERROR)),
+                        Paragraph::new(note.clone()).style(base.fg(theme.error)),
                         chunks[1],
                     );
                 }
                 frame.render_widget(
-                    Paragraph::new("esc to quit").style(base.fg(Steelbore::ACCENT)),
+                    Paragraph::new("esc to quit").style(base.fg(theme.accent_text())),
                     chunks[3],
                 );
             }
@@ -908,7 +909,9 @@ impl App {
                 " Pick roots — {active} — {} ",
                 picker.cwd.display()
             ))
-            .style(base.fg(Steelbore::ACCENT));
+            .style(base)
+            .border_style(base.fg(self.theme.border))
+            .title_style(base.fg(self.theme.accent_text()).bold());
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
@@ -919,11 +922,9 @@ impl App {
             .iter()
             .map(|entry| self.picker_item(entry, base))
             .collect();
-        let list = List::new(items).style(base).highlight_style(
-            Style::new()
-                .bg(Steelbore::FOREGROUND)
-                .fg(Steelbore::BACKGROUND),
-        );
+        let list = List::new(items)
+            .style(base)
+            .highlight_style(self.theme.highlight());
         let mut state = ListState::default();
         state.select(Some(picker.cursor));
         frame.render_stateful_widget(list, chunks[0], &mut state);
@@ -931,13 +932,15 @@ impl App {
         let hint = Paragraph::new(
             "↑/↓ move · enter/l open · h/⌫ up · space add/remove · d remove · esc apply",
         )
-        .style(base.fg(Steelbore::ACCENT));
+        .style(base.fg(self.theme.accent_text()));
         frame.render_widget(hint, chunks[1]);
     }
 
     fn picker_item(&self, entry: &Entry, base: Style) -> ListItem<'static> {
         match entry {
-            Entry::Parent(_) => ListItem::new(Line::from("  ..")).style(base.fg(Steelbore::ACCENT)),
+            Entry::Parent(_) => {
+                ListItem::new(Line::from("  ..")).style(base.fg(self.theme.accent_text()))
+            }
             Entry::Dir(path) => {
                 let name = path
                     .file_name()
@@ -946,7 +949,7 @@ impl App {
                 let selected = self.is_root(path);
                 let mark = if selected { "[✓]" } else { "[ ]" };
                 let style = if selected {
-                    base.fg(Steelbore::SUCCESS)
+                    base.fg(self.theme.success)
                 } else {
                     base
                 };

@@ -20,7 +20,7 @@ use vacuum_tui::{ProtocolOverrides, protocols};
 
 use crate::a11y;
 use crate::agent::{self, OutputMode};
-use crate::cli::{CleanArgs, EmptyTrashArgs, GlobalArgs, ScanArgs, SelectArgs};
+use crate::cli::{CleanArgs, ColorMode, EmptyTrashArgs, GlobalArgs, ScanArgs, SelectArgs};
 use crate::config::Settings;
 use crate::envelope;
 use crate::error::{CliError, CliResult};
@@ -51,19 +51,69 @@ fn resolve_roots(explicit: &[PathBuf], fallback: &[PathBuf]) -> Vec<PathBuf> {
 pub fn run_tui(explicit: &[PathBuf], settings: &Settings, global: &GlobalArgs) -> CliResult<()> {
     let roots = resolve_roots(explicit, &settings.roots);
     let accessibility = a11y::resolve_for(global, settings.accessible);
+    let theme = resolve_theme(global, settings, accessibility.enabled)?;
     let options = vacuum_tui::TuiOptions {
         accessible: accessibility.enabled,
         agent: agent::is_agent(),
         protocols: term_protocols(global)?,
+        theme: theme.theme.clone(),
         ..vacuum_tui::TuiOptions::default()
     };
-    let report = vacuum_tui::run(roots, &options).map_err(|err| CliError::tui(&err))?;
-    // Printed after the TUI has left the alternate screen, so it stays visible.
+    let outcome = vacuum_tui::run(roots, &options);
+    // Printed after the TUI has left the alternate screen, so it stays visible,
+    // and before any error from it propagates.
+    if !global.quiet {
+        for skipped in &theme.skipped {
+            eprintln!(
+                "[WARN] theme '{}' from {} is not a known theme; it was skipped. \
+                 hint: vacuum describe --json",
+                skipped.slug, skipped.source
+            );
+        }
+    }
+    let report = outcome.map_err(|err| CliError::tui(&err))?;
     if global.verbose && !global.quiet {
         eprintln!("[INFO] accessible mode: {accessibility}");
+        eprintln!("[INFO] theme: {theme}");
         eprintln!("[INFO] terminal protocols: {report}");
     }
     Ok(())
+}
+
+/// Whether color is off for this run: `--no-color` / `--color never`, or a
+/// non-empty `NO_COLOR` unless `--color always` overrides it.
+fn color_off(global: &GlobalArgs) -> bool {
+    match (global.no_color, global.color) {
+        (true, _) | (false, Some(ColorMode::Never)) => true,
+        (false, Some(ColorMode::Always)) => false,
+        (false, Some(ColorMode::Auto) | None) => {
+            std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty())
+        }
+    }
+}
+
+/// Resolve the Standard §11.6 system theme: `--theme`, then the config's
+/// `[theme] name`, then the per-user declaration, then `SPACECRAFT_THEME`, then
+/// the system declaration, then
+/// Vacuum's own palette, with the no-color / accessible / high-contrast overlay.
+pub fn resolve_theme(
+    global: &GlobalArgs,
+    settings: &Settings,
+    accessible: bool,
+) -> CliResult<vacuum_theme::Resolution> {
+    let registry = vacuum_theme::Registry::embedded().map_err(|err| CliError::tui(&err.into()))?;
+    let inputs = vacuum_theme::Inputs {
+        flag: global.theme.clone(),
+        config: settings.theme.clone(),
+        no_color: color_off(global),
+        accessible,
+    };
+    Ok(vacuum_theme::resolve(
+        &registry,
+        &inputs,
+        |var| std::env::var(var).ok(),
+        |path| std::fs::read_to_string(path).ok(),
+    ))
 }
 
 /// The terminal-protocol overrides: `--term-protocols` layered over
