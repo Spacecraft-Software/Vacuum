@@ -91,7 +91,8 @@ fn color_off(global: &GlobalArgs) -> bool {
 }
 
 /// Resolve the Standard §11.6 system theme: `--theme`, then the config's
-/// `[theme] name`, then `SPACECRAFT_THEME`, then the declaration files, then
+/// `[theme] name`, then the per-user declaration, then `SPACECRAFT_THEME`, then
+/// the system declaration, then
 /// Vacuum's own palette, with the no-color / accessible / high-contrast overlay.
 pub fn resolve_theme(
     global: &GlobalArgs,

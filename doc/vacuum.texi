@@ -514,7 +514,8 @@ to act (@pxref{Subcommands}).
 
 The frontend follows the system theme (Standard @t{§11.6}). On Steelbore OS
 Bravais, @samp{theme set @var{slug}} followed by a rebuild changes it for every
-program at once, Vacuum included. Vacuum reads only the theme's name; the
+program at once, Vacuum included, and @samp{theme now @var{slug}} (which
+writes your per-user file) recolors it from its next start. Vacuum reads only the theme's name; the
 colors come from its own copy of the Steelbore palette contract.
 
 The base palette is the first usable slug from:
@@ -525,10 +526,11 @@ The base palette is the first usable slug from:
 @item
 @code{name} in the @code{[theme]} table of the configuration file;
 @item
+@code{active} in your own @file{$XDG_CONFIG_HOME/steelbore/theme.toml};
+@item
 @env{SPACECRAFT_THEME};
 @item
-@code{active} in @file{$XDG_CONFIG_HOME/steelbore/theme.toml}, then in
-@file{/etc/steelbore/theme.toml};
+@code{active} in the system's @file{/etc/steelbore/theme.toml};
 @item
 @code{steelbore} (Steelbore Modern), Vacuum's own palette.
 @end enumerate
@@ -538,7 +540,8 @@ A variant of that palette is then chosen:
 @enumerate
 @item
 a slug that already names a variant (such as @code{tokyonight-high-contrast}
-or @code{steelbore-mono}) is used as written;
+or @code{steelbore-mono}) is used as written, unless it came from the system
+file, where it only names the palette;
 @item
 with color off (@env{NO_COLOR}, @option{--no-color}, @samp{--color never}),
 @code{steelbore-mono}, which uses your terminal's own sixteen colors;

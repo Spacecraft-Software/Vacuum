@@ -53,8 +53,8 @@ pub struct Config {
 /// The `[theme]` table.
 #[derive(Debug, Default, Deserialize)]
 pub struct ThemeConfig {
-    /// A theme slug, e.g. `tokyonight`. Beats `SPACECRAFT_THEME` and the
-    /// system declaration; `--theme` beats it.
+    /// A theme slug, e.g. `tokyonight`. Beats the declaration files and
+    /// `SPACECRAFT_THEME`; `--theme` beats it.
     #[serde(default)]
     pub name: Option<String>,
 }

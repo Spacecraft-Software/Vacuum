@@ -298,17 +298,19 @@ fn parse_color(value: &str) -> Color {
     }
 }
 
-/// Where the base palette came from (stage 1).
+/// Where the base palette came from (stage 1), highest source first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BaseSource {
-    /// `--theme`.
+    /// `--theme` (§11.6.3 source 1).
     Flag,
-    /// `[theme] name` in Vacuum's config file.
+    /// `[theme] name` in Vacuum's config file (source 1).
     Config,
-    /// `SPACECRAFT_THEME`.
+    /// The `active` key of the per-user declaration at this path (source 2).
+    UserDeclaration(PathBuf),
+    /// `SPACECRAFT_THEME` (source 3).
     Env,
-    /// The `active` key of this declaration file.
-    Declaration(PathBuf),
+    /// The `active` key of the system declaration at this path (source 4).
+    SystemDeclaration(PathBuf),
     /// Nothing usable was declared: Vacuum's own palette.
     Default,
 }
@@ -319,7 +321,9 @@ impl fmt::Display for BaseSource {
             Self::Flag => f.write_str("--theme"),
             Self::Config => f.write_str("config file"),
             Self::Env => f.write_str("SPACECRAFT_THEME"),
-            Self::Declaration(path) => write!(f, "{}", path.display()),
+            Self::UserDeclaration(path) | Self::SystemDeclaration(path) => {
+                write!(f, "{}", path.display())
+            }
             Self::Default => f.write_str("default"),
         }
     }
@@ -425,62 +429,77 @@ pub fn resolve(
     get: impl Fn(&str) -> Option<String>,
     read: impl Fn(&Path) -> Option<String>,
 ) -> Resolution {
-    // §11.6.4: the per-user file over the system file, key by key.
-    let declarations: Vec<(PathBuf, DeclaredTheme)> = registry
-        .user_file(&get)
-        .into_iter()
-        .chain(std::iter::once(registry.system_file().to_path_buf()))
-        .filter_map(|path| {
-            let text = read(&path)?;
-            let parsed: Declaration = toml::from_str(&text).ok()?;
-            Some((path, parsed.theme))
-        })
-        .collect();
+    // §11.6.4: a missing or malformed file declares nothing.
+    let load = |path: PathBuf| {
+        let text = read(&path)?;
+        let parsed: Declaration = toml::from_str(&text).ok()?;
+        Some((path, parsed.theme))
+    };
+    let user = registry.user_file(&get).and_then(load);
+    let system = load(registry.system_file().to_path_buf());
 
-    let mut candidates: Vec<(BaseSource, String, bool)> = Vec::new();
+    // Stage 1, highest first (§11.6.3, Standard v2.17): in-app selection, the
+    // per-user `active`, `SPACECRAFT_THEME`, the system `active`, the default.
+    // Source 5 (platform color scheme) is graphical only. Each entry records
+    // whether fidelity slugs are allowed (source 1 only) and whether the source
+    // may pin a variant (sources 1 to 3 only).
+    let mut candidates: Vec<(BaseSource, String, bool, bool)> = Vec::new();
     if let Some(slug) = &inputs.flag {
-        candidates.push((BaseSource::Flag, slug.clone(), true));
+        candidates.push((BaseSource::Flag, slug.clone(), true, true));
     }
     if let Some(slug) = &inputs.config {
-        candidates.push((BaseSource::Config, slug.clone(), true));
+        candidates.push((BaseSource::Config, slug.clone(), true, true));
+    }
+    if let Some((path, slug)) = user
+        .as_ref()
+        .and_then(|(path, declared)| Some((path, declared.active.as_ref()?)))
+    {
+        let source = BaseSource::UserDeclaration(path.clone());
+        candidates.push((source, slug.clone(), false, true));
     }
     if let Some(slug) = get(registry.env_var()) {
-        candidates.push((BaseSource::Env, slug, false));
+        candidates.push((BaseSource::Env, slug, false, true));
     }
-    if let Some((path, slug)) = declarations
-        .iter()
-        .find_map(|(path, declared)| Some((path, declared.active.as_ref()?)))
+    if let Some((path, slug)) = system
+        .as_ref()
+        .and_then(|(path, declared)| Some((path, declared.active.as_ref()?)))
     {
-        candidates.push((BaseSource::Declaration(path.clone()), slug.clone(), false));
+        let source = BaseSource::SystemDeclaration(path.clone());
+        candidates.push((source, slug.clone(), false, false));
     }
 
     let mut skipped = Vec::new();
     let mut chosen = None;
-    for (source, slug, explicit) in candidates {
+    for (source, slug, explicit, pins) in candidates {
         let slug = slug.trim().to_owned();
         if slug.is_empty() {
             continue;
         }
         if registry.usable(&slug, explicit) {
-            chosen = Some((source, slug));
+            chosen = Some((source, slug, pins));
             break;
         }
         skipped.push(Skipped { source, slug });
     }
-    let (source, picked) = chosen.unwrap_or((BaseSource::Default, PROJECT_THEME.to_owned()));
+    let (source, picked, pins) =
+        chosen.unwrap_or((BaseSource::Default, PROJECT_THEME.to_owned(), false));
 
-    // A slug that already names a variant is pinned: its base is the palette
-    // it belongs to, and no overlay applies.
-    let (base, pinned) = if picked == registry.mono {
+    // A slug that already names a variant belongs to its base palette. It is
+    // a pin, outranking every overlay, only from sources 1 to 3; from the
+    // system declaration it names the palette and the overlay still runs.
+    let (base, named_variant) = if picked == registry.mono {
         (picked.clone(), true)
     } else if let Some(base) = picked.strip_suffix(HIGH_CONTRAST_SUFFIX) {
         (base.to_owned(), true)
     } else {
         (picked.clone(), false)
     };
+    let pinned = named_variant && pins;
 
-    let declared_high_contrast = declarations
-        .iter()
+    // Every key but `active` merges: the per-user file over the system file.
+    let declared_high_contrast = [&user, &system]
+        .into_iter()
+        .flatten()
         .find_map(|(_, declared)| declared.high_contrast)
         .unwrap_or(false);
     let (slug, variant) = if pinned {
@@ -561,21 +580,45 @@ mod tests {
     }
 
     #[test]
-    fn env_beats_declaration_and_flag_beats_env() {
-        let files = [(SYSTEM, "[theme]\nactive = \"tokyonight\"\n")];
+    fn stage_one_order() {
+        let system = (SYSTEM, "[theme]\nactive = \"tokyonight\"\n");
+        let user = (USER, "[theme]\nactive = \"steelbore-blue\"\n");
         let env = [("SPACECRAFT_THEME", "steelbore-blackpinkpanther")];
-        assert_eq!(run(&Inputs::default(), &[], &files).base, "tokyonight");
-        assert_eq!(
-            run(&Inputs::default(), &env, &files).base,
-            "steelbore-blackpinkpanther"
-        );
+        // System file alone; the variable beats it.
+        assert_eq!(run(&Inputs::default(), &[], &[system]).base, "tokyonight");
+        let resolved = run(&Inputs::default(), &env, &[system]);
+        assert_eq!(resolved.base, "steelbore-blackpinkpanther");
+        assert_eq!(resolved.source, BaseSource::Env);
+        // The per-user file beats the variable (Standard v2.17).
+        let resolved = run(&Inputs::default(), &env, &[system, user]);
+        assert_eq!(resolved.base, "steelbore-blue");
+        assert_eq!(resolved.source, BaseSource::UserDeclaration(USER.into()));
+        // The flag beats everything.
         let inputs = Inputs {
             flag: Some("steelbore-green".to_owned()),
             ..Inputs::default()
         };
-        let resolved = run(&inputs, &env, &files);
+        let resolved = run(&inputs, &env, &[system, user]);
         assert_eq!(resolved.base, "steelbore-green");
         assert_eq!(resolved.source, BaseSource::Flag);
+    }
+
+    #[test]
+    fn only_sources_one_to_three_pin_a_variant() {
+        let both = Inputs {
+            no_color: true,
+            ..Inputs::default()
+        };
+        let user = [(USER, "[theme]\nactive = \"tokyonight-high-contrast\"\n")];
+        let resolved = run(&both, &[], &user);
+        assert_eq!(resolved.theme.slug(), "tokyonight-high-contrast");
+        assert_eq!(resolved.variant, Variant::Pinned);
+        // From the system file the slug names the palette; no color still wins.
+        let system = [(SYSTEM, "[theme]\nactive = \"tokyonight-high-contrast\"\n")];
+        let resolved = run(&both, &[], &system);
+        assert_eq!(resolved.base, "tokyonight");
+        assert_eq!(resolved.theme.slug(), "steelbore-mono");
+        assert_eq!(resolved.variant, Variant::NoColor);
     }
 
     #[test]

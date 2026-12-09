@@ -48,9 +48,9 @@ standard = "The Steelbore Standard §11 (v2.08)"
 # a matter of opinion.
 # -------------------------------------------------------------------------
 [resolution]
-env-var = "SPACECRAFT_THEME"                             # §11.6.3 source 2 — carries a slug
-system-file = "/etc/steelbore/theme.toml"                # §11.6.4 system declaration
-user-file = "$XDG_CONFIG_HOME/steelbore/theme.toml"      # §11.6.4 per-user override
+env-var = "SPACECRAFT_THEME"                             # §11.6.3 source 3 — carries a slug
+system-file = "/etc/steelbore/theme.toml"                # §11.6.3 source 4 — system declaration
+user-file = "$XDG_CONFIG_HOME/steelbore/theme.toml"      # §11.6.3 source 2 — per-user declaration
 registry = "/etc/steelbore/themes.json"                  # §11.6.4 — advisory only
 
 [resolution.polarity]

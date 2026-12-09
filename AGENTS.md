@@ -66,10 +66,12 @@ removal.
   `event::poll`. Restore (keyboard pop, progress clear) runs on exit, panic (hook chained
   ahead of ratatui's), and SIGTERM/SIGHUP/SIGINT (flag polled each tick). Override:
   `--term-protocols` beats `SPACECRAFT_TERM_PROTOCOLS` name by name.
-- Theme (§11.6): base = `--theme` > config `[theme] name` > `SPACECRAFT_THEME` >
-  `active` in `$XDG_CONFIG_HOME/steelbore/theme.toml` then `/etc/steelbore/theme.toml` >
-  `steelbore`. Overlay = pinned variant slug > no color ⇒ `steelbore-mono` > accessible
-  mode ⇒ `<base>-high-contrast` > declared `high-contrast` > base. Unknown slugs fall
+- Theme (§11.6, Standard v2.17): base = `--theme` > config `[theme] name` > `active` in
+  `$XDG_CONFIG_HOME/steelbore/theme.toml` > `SPACECRAFT_THEME` > `active` in
+  `/etc/steelbore/theme.toml` > `steelbore`. Overlay = pinned variant slug (only from the
+  first three sources; a variant slug in the system file just names the palette) > no
+  color ⇒ `steelbore-mono` > accessible mode ⇒ `<base>-high-contrast` > declared
+  `high-contrast` > base. Unknown slugs fall
   through with a `[WARN]`, never an error. Fidelity (Solarized) slugs only from flag/config.
 - Accessible mode (§18.1): `--accessible`/`--no-accessible` > `SPACECRAFT_A11Y` >
   config `[accessibility] enabled` > hints `NO_COLOR`/`TERM=dumb`; off by default. It swaps
