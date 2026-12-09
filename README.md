@@ -95,7 +95,7 @@ that does not support it; `--term-protocols=-all` turns all of it off. `--access
 `SPACECRAFT_A11Y=1`) replaces the spinner with static progress text.
 
 The TUI follows the system theme (Standard §11.6): your own
-`~/.config/steelbore/theme.toml`, then `SPACECRAFT_THEME`, then `/etc/steelbore/theme.toml`,
+`$XDG_CONFIG_HOME/steelbore/theme.toml` (`~/.config` when unset), then `SPACECRAFT_THEME`, then `/etc/steelbore/theme.toml`,
 so Steelbore OS Bravais's `theme now <slug>` and `theme set <slug>` recolor Vacuum too. `--theme <slug>` or `[theme] name = "<slug>"` in the config file
 overrides it; `vacuum describe --json` lists the slugs.
 

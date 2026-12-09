@@ -96,7 +96,7 @@ pub struct GlobalArgs {
     /// Color theme slug for the TUI, e.g. `tokyonight` (Standard §11.6).
     /// Defaults to the system theme: `~/.config/steelbore/theme.toml`, then
     /// `SPACECRAFT_THEME`, then `/etc/steelbore/theme.toml`.
-    /// `vacuum describe` lists the slugs.
+    /// `vacuum describe --json` lists the slugs.
     #[arg(long, global = true, value_name = "SLUG")]
     pub theme: Option<String>,
 }

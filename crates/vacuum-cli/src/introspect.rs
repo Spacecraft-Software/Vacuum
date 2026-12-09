@@ -237,7 +237,7 @@ fn command_schema() -> Value {
                         "theme": {
                             "type": "string",
                             "enum": theme_slugs(true),
-                            "description": "Color theme slug (Standard §11.6). Defaults to the per-user steelbore theme.toml, then SPACECRAFT_THEME, then /etc/steelbore/theme.toml, then steelbore."
+                            "description": "Color theme slug (Standard §11.6). Defaults to [theme] name in the config file, then the per-user steelbore theme.toml, then SPACECRAFT_THEME, then /etc/steelbore/theme.toml, then steelbore."
                         }
                     }
                 },
@@ -307,7 +307,7 @@ fn theme_manifest() -> Value {
         "env": "SPACECRAFT_THEME",
         "declaration_files": ["$XDG_CONFIG_HOME/steelbore/theme.toml", "/etc/steelbore/theme.toml"],
         "base_precedence": ["--theme", "[theme] name", "per-user declaration active", "SPACECRAFT_THEME", "system declaration active", "default"],
-        "variant_precedence": ["pinned slug (flag, config, per-user declaration, or SPACECRAFT_THEME only)", "NO_COLOR / --no-color => steelbore-mono", "accessible mode => <base>-high-contrast", "declaration high-contrast => <base>-high-contrast"],
+        "variant_precedence": ["pinned slug (only from the deciding source, and only --theme, [theme] name, the per-user declaration, or SPACECRAFT_THEME)", "NO_COLOR / --no-color => steelbore-mono", "accessible mode => <base>-high-contrast, or steelbore-mono when the palette has none", "declaration high-contrast => <base>-high-contrast, or steelbore-mono when the palette has none"],
         "slugs": theme_slugs(false),
         "explicit_only": vacuum_theme::Registry::embedded().map(|registry| registry.fidelity().to_vec()).unwrap_or_default(),
         "unknown_slug": "skipped with a warning; resolution falls to the next source"

@@ -20,10 +20,17 @@
 //! | Stage 1, base palette                    | Stage 2, variant overlay                       |
 //! |------------------------------------------|------------------------------------------------|
 //! | 1. `--theme` / config `[theme] name`     | 1. a pinned `-high-contrast` / mono slug       |
-//! | 2. `SPACECRAFT_THEME`                    | 2. no color (`NO_COLOR`, `--no-color`) ⇒ mono  |
-//! | 3. the declaration file's `active`       | 3. §18.1 accessible mode ⇒ high contrast       |
-//! | 4. platform light/dark (GUI only; N/A)   | 4. the declaration's `high-contrast` ⇒ ditto   |
-//! | 5. Vacuum's palette, `steelbore`         | 5. the base palette itself                     |
+//! | 2. per-user declaration's `active`       | 2. no color (`NO_COLOR`, `--no-color`) ⇒ mono  |
+//! | 3. `SPACECRAFT_THEME`                    | 3. §18.1 accessible mode ⇒ high contrast       |
+//! | 4. system declaration's `active`         | 4. the declaration's `high-contrast` ⇒ ditto   |
+//! | 5. platform light/dark (GUI only; N/A)   | 5. the base palette itself                     |
+//! | 6. Vacuum's palette, `steelbore`         |                                                |
+//!
+//! This is the Standard v2.17 order: the per-user file outranks the variable,
+//! which the OS exports from its system selection. Only the source that
+//! decided stage 1, and only sources 1 to 3, may pin a variant. A palette
+//! with no high-contrast sibling (Solarized, mono) gets `steelbore-mono`
+//! from signals 3 and 4.
 //!
 //! An unusable slug is skipped and resolution falls one source lower; it is
 //! never fatal, so a typo in `/etc` cannot leave Vacuum without colors.
@@ -117,8 +124,9 @@ impl Registry {
     /// The per-user declaration file, expanded from `get`: the contract names
     /// it under `$XDG_CONFIG_HOME`, which falls back to `$HOME/.config`.
     pub fn user_file(&self, get: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+        // The XDG spec says a relative base directory is invalid and ignored.
         let config_home = get("XDG_CONFIG_HOME")
-            .filter(|dir| !dir.is_empty())
+            .filter(|dir| Path::new(dir).is_absolute())
             .or_else(|| {
                 get("HOME")
                     .filter(|home| !home.is_empty())
@@ -205,6 +213,9 @@ pub struct Theme {
     pub border: Color,
     /// Mono marks focus with reverse video rather than a hue.
     reverse_focus: bool,
+    /// The contract measures `accent` below 4.5:1 on the canvas, so it is
+    /// restricted to large text, icons, and non-text UI (§11.0.1).
+    accent_restricted: bool,
 }
 
 impl Default for Theme {
@@ -248,6 +259,19 @@ impl Theme {
             focus: color("focus").unwrap_or(success),
             border: color("border").unwrap_or(structure),
             reverse_focus: raw("focus") == Some("reverse-video"),
+            accent_restricted: measured_below(table, "accent", TEXT_FLOOR),
+        }
+    }
+
+    /// The accent for ordinary text. A palette whose accent the contract
+    /// measures below the 4.5:1 text floor on its canvas (Steelbore Blue's
+    /// Electric Blue, 3.91:1) keeps it for borders and marks only; its text
+    /// falls back to the foreground.
+    pub fn accent_text(&self) -> Color {
+        if self.accent_restricted {
+            self.foreground
+        } else {
+            self.accent
         }
     }
 
@@ -296,6 +320,22 @@ fn parse_color(value: &str) -> Color {
         // "default", "reverse-video", and anything unknown: the terminal's own.
         _ => Color::Reset,
     }
+}
+
+/// WCAG 2.2 SC 1.4.3 floor for normal-size text.
+const TEXT_FLOOR: f64 = 4.5;
+
+/// Whether the contract's `contrast.vs-background` entry for `role`, written
+/// as `"N:1"`, is below `floor`. A missing or unreadable entry is not.
+fn measured_below(table: &toml::Table, role: &str, floor: f64) -> bool {
+    table
+        .get("contrast")
+        .and_then(|c| c.get("vs-background"))
+        .and_then(|c| c.get(role))
+        .and_then(toml::Value::as_str)
+        .and_then(|ratio| ratio.split(':').next())
+        .and_then(|n| n.trim().parse::<f64>().ok())
+        .is_some_and(|n| n < floor)
 }
 
 /// Where the base palette came from (stage 1), highest source first.
@@ -397,6 +437,9 @@ pub struct Resolution {
 impl fmt::Display for Resolution {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} (from {}", self.theme.slug(), self.source)?;
+        if self.base != self.theme.slug() {
+            write!(f, "; base: {}", self.base)?;
+        }
         if self.variant != Variant::Base {
             write!(f, "; variant: {}", self.variant)?;
         }
@@ -686,6 +729,48 @@ mod tests {
         assert_eq!(resolved.theme.slug(), "tokyonight-high-contrast");
         assert_eq!(resolved.base, "tokyonight");
         assert_eq!(resolved.variant, Variant::Pinned);
+    }
+
+    #[test]
+    fn relative_xdg_config_home_is_ignored() {
+        let registry = Registry::embedded().expect("vendored contract parses");
+        let get = |dir: &'static str| {
+            move |var: &str| match var {
+                "XDG_CONFIG_HOME" => Some(dir.to_owned()),
+                "HOME" => Some("/home/u".to_owned()),
+                _ => None,
+            }
+        };
+        assert_eq!(registry.user_file(get("config")), Some(USER.into()));
+        assert_eq!(
+            registry.user_file(get("/x")),
+            Some("/x/steelbore/theme.toml".into())
+        );
+    }
+
+    #[test]
+    fn restricted_accent_is_not_used_for_text() {
+        let blue = Inputs {
+            flag: Some("steelbore-blue".to_owned()),
+            ..Inputs::default()
+        };
+        let theme = run(&blue, &[], &[]).theme;
+        assert_eq!(theme.accent_text(), theme.foreground);
+        let theme = run(&Inputs::default(), &[], &[]).theme;
+        assert_eq!(theme.accent_text(), theme.accent);
+    }
+
+    #[test]
+    fn verbose_report_names_the_replaced_base() {
+        let env = [("SPACECRAFT_THEME", "tokyonight")];
+        let off = Inputs {
+            no_color: true,
+            ..Inputs::default()
+        };
+        assert_eq!(
+            run(&off, &env, &[]).to_string(),
+            "steelbore-mono (from SPACECRAFT_THEME; base: tokyonight; variant: no color)"
+        );
     }
 
     #[test]

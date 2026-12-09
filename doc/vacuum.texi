@@ -526,7 +526,8 @@ The base palette is the first usable slug from:
 @item
 @code{name} in the @code{[theme]} table of the configuration file;
 @item
-@code{active} in your own @file{$XDG_CONFIG_HOME/steelbore/theme.toml};
+@code{active} in your own @file{$XDG_CONFIG_HOME/steelbore/theme.toml}
+(@file{~/.config} when @env{XDG_CONFIG_HOME} is unset or relative);
 @item
 @env{SPACECRAFT_THEME};
 @item
@@ -551,6 +552,9 @@ in accessible mode (@pxref{Accessible mode}), the palette's
 @item
 with @code{high-contrast = true} in a declaration file, the same sibling.
 @end enumerate
+
+The Solarized palettes have no @code{-high-contrast} sibling, so either
+high-contrast signal gives them @code{steelbore-mono} instead.
 
 An unknown slug is skipped with a warning, and the next source decides; a bad
 theme never stops Vacuum from starting. The Solarized palettes are accepted

@@ -59,8 +59,9 @@ pub fn run_tui(explicit: &[PathBuf], settings: &Settings, global: &GlobalArgs) -
         theme: theme.theme.clone(),
         ..vacuum_tui::TuiOptions::default()
     };
-    let report = vacuum_tui::run(roots, &options).map_err(|err| CliError::tui(&err))?;
-    // Printed after the TUI has left the alternate screen, so it stays visible.
+    let outcome = vacuum_tui::run(roots, &options);
+    // Printed after the TUI has left the alternate screen, so it stays visible,
+    // and before any error from it propagates.
     if !global.quiet {
         for skipped in &theme.skipped {
             eprintln!(
@@ -70,6 +71,7 @@ pub fn run_tui(explicit: &[PathBuf], settings: &Settings, global: &GlobalArgs) -
             );
         }
     }
+    let report = outcome.map_err(|err| CliError::tui(&err))?;
     if global.verbose && !global.quiet {
         eprintln!("[INFO] accessible mode: {accessibility}");
         eprintln!("[INFO] theme: {theme}");

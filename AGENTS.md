@@ -69,9 +69,12 @@ removal.
 - Theme (§11.6, Standard v2.17): base = `--theme` > config `[theme] name` > `active` in
   `$XDG_CONFIG_HOME/steelbore/theme.toml` > `SPACECRAFT_THEME` > `active` in
   `/etc/steelbore/theme.toml` > `steelbore`. Overlay = pinned variant slug (only from the
-  first three sources; a variant slug in the system file just names the palette) > no
-  color ⇒ `steelbore-mono` > accessible mode ⇒ `<base>-high-contrast` > declared
-  `high-contrast` > base. Unknown slugs fall
+  deciding source, and only if it is the flag, config, per-user file, or `SPACECRAFT_THEME`;
+  a variant slug in the system file just names the palette) > no color ⇒ `steelbore-mono` >
+  accessible mode ⇒ `<base>-high-contrast` > declared `high-contrast` > base. A palette with
+  no sibling (Solarized, mono) gets `steelbore-mono` from either high-contrast signal.
+  Text uses `Theme::accent_text()`, never raw `accent`: Steelbore Blue's accent is below
+  4.5:1 and restricted to non-text UI. Unknown slugs fall
   through with a `[WARN]`, never an error. Fidelity (Solarized) slugs only from flag/config.
 - Accessible mode (§18.1): `--accessible`/`--no-accessible` > `SPACECRAFT_A11Y` >
   config `[accessibility] enabled` > hints `NO_COLOR`/`TERM=dumb`; off by default. It swaps

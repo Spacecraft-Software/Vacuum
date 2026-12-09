@@ -724,8 +724,8 @@ impl App {
         ])
         .split(area);
 
-        let title =
-            Paragraph::new("Vacuum — disk-space recovery").style(base.fg(self.theme.accent).bold());
+        let title = Paragraph::new("Vacuum — disk-space recovery")
+            .style(base.fg(self.theme.accent_text()).bold());
         frame.render_widget(title, chunks[0]);
 
         let items: Vec<ListItem> = self
@@ -754,7 +754,7 @@ impl App {
         match row {
             Row::Header { title, total } => {
                 ListItem::new(Line::from(format!("▸ {title}  ({})", human_bytes(*total))))
-                    .style(base.fg(self.theme.accent).bold())
+                    .style(base.fg(self.theme.accent_text()).bold())
             }
             Row::Item { index } => {
                 let candidate = &self.candidates[*index];
@@ -792,7 +792,7 @@ impl App {
         let keys = Line::from(
             "↑/↓ move · space toggle · a all · y copy · r roots · p purge · enter apply · q quit",
         )
-        .style(base.fg(self.theme.accent));
+        .style(base.fg(self.theme.accent_text()));
         let status = if self.confirming {
             let verb = if self.purge {
                 "permanently delete"
@@ -827,7 +827,7 @@ impl App {
             .title(title)
             .style(base)
             .border_style(base.fg(theme.border))
-            .title_style(base.fg(theme.accent).bold());
+            .title_style(base.fg(theme.accent_text()).bold());
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
@@ -872,7 +872,7 @@ impl App {
                 frame.render_widget(gauge, chunks[2]);
 
                 frame.render_widget(
-                    Paragraph::new("esc to cancel").style(base.fg(theme.accent)),
+                    Paragraph::new("esc to cancel").style(base.fg(theme.accent_text())),
                     chunks[3],
                 );
             }
@@ -884,7 +884,7 @@ impl App {
                     );
                 }
                 frame.render_widget(
-                    Paragraph::new("esc to quit").style(base.fg(theme.accent)),
+                    Paragraph::new("esc to quit").style(base.fg(theme.accent_text())),
                     chunks[3],
                 );
             }
@@ -911,7 +911,7 @@ impl App {
             ))
             .style(base)
             .border_style(base.fg(self.theme.border))
-            .title_style(base.fg(self.theme.accent).bold());
+            .title_style(base.fg(self.theme.accent_text()).bold());
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
@@ -932,13 +932,15 @@ impl App {
         let hint = Paragraph::new(
             "↑/↓ move · enter/l open · h/⌫ up · space add/remove · d remove · esc apply",
         )
-        .style(base.fg(self.theme.accent));
+        .style(base.fg(self.theme.accent_text()));
         frame.render_widget(hint, chunks[1]);
     }
 
     fn picker_item(&self, entry: &Entry, base: Style) -> ListItem<'static> {
         match entry {
-            Entry::Parent(_) => ListItem::new(Line::from("  ..")).style(base.fg(self.theme.accent)),
+            Entry::Parent(_) => {
+                ListItem::new(Line::from("  ..")).style(base.fg(self.theme.accent_text()))
+            }
             Entry::Dir(path) => {
                 let name = path
                     .file_name()
