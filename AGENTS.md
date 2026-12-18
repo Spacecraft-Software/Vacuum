@@ -3,8 +3,8 @@
 
 # AGENTS.md — Vacuum
 
-Authoritative agent context (Standard §5.7). `CLAUDE.md` imports this file and
-adds only Claude-Code-only notes.
+The only agent context file (Standard §5.7); there is no `CLAUDE.md`.
+Claude-Code-only notes sit in their own section at the end.
 
 ## Project identity
 **Vacuum** is a Rust TUI/CLI disk-space recovery tool under the Spacecraft Software
@@ -138,3 +138,15 @@ All commits signed and "Verified" (§6.3).
 - Don't add network access or telemetry (§9 PFA).
 - Don't use `apt`/`dnf`/`pacman` — Guix/Nix/Cargo/Flatpak only.
 - Don't bypass commit signing (§6.3) or the pre-commit gate.
+
+## Claude Code
+
+Only Claude Code acts on this section; other harnesses can skip it.
+
+### Skills to load before working here
+
+- `spacecraft-steelbore-standard` — umbrella compliance (always).
+- `microsoft-rust-guidelines` — **mandatory before writing or modifying any Rust**.
+- `spacecraft-cli-standard` + `spacecraft-agentic-cli` — CLI surface (SFRS).
+- `spacecraft-cli-preference` + `spacecraft-cli-shell` — shell commands.
+- `spacecraft-missing-pkg` — when a tool is missing; ephemeral over installs.
