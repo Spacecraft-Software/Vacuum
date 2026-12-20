@@ -9,12 +9,12 @@ use vacuum_core::{
 
 /// Directory base names treated as regenerable build output.
 const BUILD_DIR_NAMES: &[&str] = &[
-    "target",        // Rust / Maven (Rust requires a sibling Cargo.toml; see below)
+    "target",        // Rust (requires a sibling Cargo.toml; see MARKERS)
     "node_modules",  // Node
     ".next",         // Next.js
     ".nuxt",         // Nuxt
     "dist",          // bundlers
-    "build",         // many build systems
+    "build",         // many build systems (requires a sibling build file; see MARKERS)
     "__pycache__",   // CPython
     ".gradle",       // Gradle
     ".dart_tool",    // Dart / Flutter
@@ -22,6 +22,53 @@ const BUILD_DIR_NAMES: &[&str] = &[
     ".turbo",        // Turborepo
     "_build",        // Elixir / dune
 ];
+
+/// Generic directory names that count as build output only beside a file that
+/// shows a build system produced them.
+///
+/// `target` and `build` are ordinary words: documentation trees, vendored
+/// sources and notes use them for directories that hold real content (a
+/// vendored skill catalogue keeps upstream pages under `references/.../build/`,
+/// for instance). Treating every such directory as regenerable deleted that
+/// content, so a match is kept only when its parent holds one of the listed
+/// files. Names absent from this table are specific enough to need no marker.
+const MARKERS: &[(&str, &[&str])] = &[
+    ("target", &["Cargo.toml"]),
+    (
+        "build",
+        &[
+            "build.gradle",
+            "build.gradle.kts",
+            "settings.gradle",
+            "settings.gradle.kts",
+            "CMakeLists.txt",
+            "meson.build",
+            "Makefile",
+            "GNUmakefile",
+            "configure.ac",
+            "build.xml",
+            "SConstruct",
+            "setup.py",
+            "pyproject.toml",
+            "package.json",
+            "pubspec.yaml",
+        ],
+    ),
+];
+
+/// Whether `path`, a directory whose name is in [`BUILD_DIR_NAMES`], is build
+/// output: always for a specific name, and for a generic one only when its
+/// parent holds one of that name's [`MARKERS`].
+fn is_build_output(path: &std::path::Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let Some((_, markers)) = MARKERS.iter().find(|(generic, _)| *generic == name) else {
+        return true;
+    };
+    path.parent()
+        .is_some_and(|parent| markers.iter().any(|marker| parent.join(marker).exists()))
+}
 
 /// Finds regenerable developer build artifacts (`target/`, `node_modules`, …).
 #[derive(Debug, Clone, Copy)]
@@ -46,15 +93,8 @@ impl Cleaner for BuildArtifacts {
         for root in &ctx.roots {
             let hits = find_pruned_dirs(root, |name| BUILD_DIR_NAMES.contains(&name));
             for path in hits {
-                // A directory literally named `target` is only treated as a Rust
-                // build dir when it neighbors a `Cargo.toml`, to avoid matching
-                // unrelated directories that happen to be called "target".
-                let is_target = path.file_name().and_then(|n| n.to_str()) == Some("target");
-                if is_target
-                    && !path
-                        .parent()
-                        .is_some_and(|parent| parent.join("Cargo.toml").exists())
-                {
+                // `target` and `build` only beside a build file; see MARKERS.
+                if !is_build_output(&path) {
                     continue;
                 }
 
@@ -117,5 +157,51 @@ mod tests {
         let found = BuildArtifacts.scan(&ctx).unwrap();
         let labels: Vec<&str> = found.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(labels, Vec::<&str>::new());
+    }
+
+    /// A `build/` directory of documents, with no build system beside it, is
+    /// content, not output. This is the shape of a vendored skill catalogue
+    /// that keeps upstream pages under `references/android/build/`.
+    #[test]
+    fn ignores_bare_build_without_a_build_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let docs = tmp.path().join("skills/agp/references/android/build");
+        fs::create_dir_all(docs.join("releases")).unwrap();
+        fs::write(docs.join("releases/notes.md"), vec![b'x'; 4096]).unwrap();
+
+        let ctx = ScanContext::new(vec![tmp.path().to_path_buf()]);
+        let found = BuildArtifacts.scan(&ctx).unwrap();
+        assert!(found.is_empty(), "unexpected candidates: {found:?}");
+    }
+
+    #[test]
+    fn detects_build_beside_each_kind_of_build_file() {
+        for marker in [
+            "build.gradle.kts",
+            "CMakeLists.txt",
+            "meson.build",
+            "package.json",
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let proj = tmp.path().join("proj");
+            fs::create_dir_all(proj.join("build")).unwrap();
+            fs::write(proj.join(marker), b"").unwrap();
+            fs::write(proj.join("build/out.o"), vec![0_u8; 4096]).unwrap();
+
+            let ctx = ScanContext::new(vec![tmp.path().to_path_buf()]);
+            let found = BuildArtifacts.scan(&ctx).unwrap();
+            assert_eq!(found.len(), 1, "no candidate beside {marker}");
+        }
+    }
+
+    /// Names that are specific to one tool need no marker.
+    #[test]
+    fn detects_node_modules_without_a_marker() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("app/node_modules/x")).unwrap();
+        fs::write(tmp.path().join("app/node_modules/x/i.js"), vec![0_u8; 4096]).unwrap();
+
+        let ctx = ScanContext::new(vec![tmp.path().to_path_buf()]);
+        assert_eq!(BuildArtifacts.scan(&ctx).unwrap().len(), 1);
     }
 }
