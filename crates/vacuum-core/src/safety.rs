@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::cleaner::{Candidate, Target};
 use crate::error::{Result, VacuumError};
 
 /// Path prefixes Vacuum will never delete under, regardless of the root list.
@@ -77,11 +78,152 @@ pub fn check_deletable(path: &Path, roots: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
+/// `path` made absolute (against the working directory) and resolved as far
+/// as it exists: the deepest existing ancestor is canonicalized and the
+/// missing rest appended. Two spellings of one location, one of them not yet
+/// created, then compare equal.
+fn resolve(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut existing = absolute.as_path();
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(existing) {
+            return rest.iter().rev().fold(real, |acc, part| acc.join(part));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_owned());
+                existing = parent;
+            }
+            _ => return absolute,
+        }
+    }
+}
+
+/// The `exclude` entry that removing `path` would touch, if any.
+///
+/// Removing `path` touches an excluded location when `path` lies inside it,
+/// and also when `path` *contains* it: deleting a parent directory would take
+/// the excluded subtree with it. Both sides are made absolute and resolved as
+/// far as they exist (symlinks in the ancestry followed), so an exclusion
+/// still holds for a path that has not been created yet, and a relative entry
+/// is read against the working directory.
+pub fn excluded_by<'a>(path: &Path, exclude: &'a [PathBuf]) -> Option<&'a Path> {
+    let real = resolve(path);
+    exclude.iter().map(PathBuf::as_path).find(|excluded| {
+        let excluded_real = resolve(excluded);
+        real.starts_with(&excluded_real) || excluded_real.starts_with(&real)
+    })
+}
+
+/// Refuse `path` if removing it would touch an `exclude` entry.
+///
+/// # Errors
+///
+/// Returns [`VacuumError::Excluded`] naming the colliding entry.
+pub fn check_not_excluded(path: &Path, exclude: &[PathBuf]) -> Result<()> {
+    match excluded_by(path, exclude) {
+        Some(excluded) => Err(VacuumError::Excluded {
+            path: path.to_path_buf(),
+            excluded: excluded.to_path_buf(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Whether acting on `candidate` would touch an `exclude` entry.
+///
+/// Used to drop such candidates right after a scan, so they are never listed
+/// or offered. Command candidates name no path and are never excluded.
+pub fn candidate_excluded(candidate: &Candidate, exclude: &[PathBuf]) -> bool {
+    if exclude.is_empty() {
+        return false;
+    }
+    match &candidate.target {
+        Target::Path { path } => excluded_by(path, exclude).is_some(),
+        // Only `paths` are removed; `root` names the batch and bounds it, so
+        // an exclusion elsewhere under `root` does not hide the batch.
+        Target::Batch { paths, .. } => paths
+            .iter()
+            .any(|path| excluded_by(path, exclude).is_some()),
+        Target::Command { .. } => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
 
-    use super::{DENY_PREFIXES, check_deletable};
+    use super::{
+        DENY_PREFIXES, candidate_excluded, check_deletable, check_not_excluded, excluded_by,
+        resolve,
+    };
+    use crate::{Candidate, Category, Risk, Target};
+
+    #[test]
+    fn exclusion_covers_inside_and_containing_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let keep = tmp.path().join("repo/android-skills");
+        fs::create_dir_all(keep.join("x/build")).unwrap();
+        let exclude = vec![keep.clone()];
+
+        // Inside the excluded tree.
+        assert!(excluded_by(&keep.join("x/build"), &exclude).is_some());
+        // A parent whose removal would take the excluded tree with it.
+        assert!(excluded_by(&tmp.path().join("repo"), &exclude).is_some());
+        // A sibling is unaffected.
+        fs::create_dir_all(tmp.path().join("repo/other")).unwrap();
+        assert!(excluded_by(&tmp.path().join("repo/other"), &exclude).is_none());
+        // A name that merely shares a prefix is unaffected (component match).
+        fs::create_dir_all(tmp.path().join("repo/android-skills-old")).unwrap();
+        assert!(excluded_by(&tmp.path().join("repo/android-skills-old"), &exclude).is_none());
+
+        let err = check_not_excluded(&keep.join("x/build"), &exclude).unwrap_err();
+        assert_eq!(err.code(), "EXCLUDED_PATH");
+    }
+
+    /// An entry that does not exist yet, or is written relative, still
+    /// covers the directory that would contain it.
+    #[test]
+    fn missing_and_relative_exclusions_resolve() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("repo/target");
+        fs::create_dir_all(&target).unwrap();
+        let exclude = vec![target.join("keep")]; // not created
+        assert!(excluded_by(&target, &exclude).is_some());
+
+        let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(
+            resolve(std::path::Path::new("no-such-dir/keep")),
+            cwd.join("no-such-dir/keep")
+        );
+    }
+
+    /// A batch is excluded by the paths it removes, not by the root that
+    /// names it.
+    #[test]
+    fn batch_is_judged_by_its_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("target");
+        fs::create_dir_all(target.join("release")).unwrap();
+        fs::create_dir_all(target.join("debug/incremental/a")).unwrap();
+        let batch = Candidate {
+            cleaner_id: "cargo-prune".to_owned(),
+            category: Category::BuildArtifacts,
+            label: "dead units".to_owned(),
+            detail: None,
+            bytes: 1,
+            regenerable: true,
+            trash_ok: true,
+            risk: Risk::Safe,
+            target: Target::Batch {
+                root: target.clone(),
+                paths: vec![target.join("debug/incremental/a")],
+            },
+        };
+        assert!(!candidate_excluded(&batch, &[target.join("release")]));
+        assert!(candidate_excluded(&batch, &[target.join("debug")]));
+    }
 
     #[test]
     fn allows_path_within_root() {

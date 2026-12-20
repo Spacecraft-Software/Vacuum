@@ -204,6 +204,15 @@ pub struct ScanContext {
     pub roots: Vec<PathBuf>,
     /// Days of disuse after which a build artifact counts as stale.
     pub stale_days: u64,
+    /// Paths never to offer or remove (the config file's `exclude` key).
+    ///
+    /// Frontends drop every candidate that would touch one of these (see
+    /// [`safety::candidate_excluded`]) and the [`Deleter`] refuses them again
+    /// at removal time, so a cleaner need not consult this itself.
+    ///
+    /// [`safety::candidate_excluded`]: crate::safety::candidate_excluded
+    /// [`Deleter`]: crate::delete::Deleter
+    pub exclude: Vec<PathBuf>,
 }
 
 impl ScanContext {
@@ -215,6 +224,7 @@ impl ScanContext {
         Self {
             roots,
             stale_days: DEFAULT_STALE_DAYS,
+            exclude: Vec::new(),
         }
     }
 }

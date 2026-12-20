@@ -78,6 +78,7 @@ pub struct Deleter {
     mode: DeleteMode,
     dry_run: bool,
     roots: Vec<PathBuf>,
+    exclude: Vec<PathBuf>,
 }
 
 impl Deleter {
@@ -89,7 +90,16 @@ impl Deleter {
             mode,
             dry_run,
             roots,
+            exclude: Vec::new(),
         }
+    }
+
+    /// Refuse every path that is, contains or lies inside one of `exclude`
+    /// (see [`safety::check_not_excluded`]), in addition to the root bound.
+    #[must_use]
+    pub fn with_exclude(mut self, exclude: Vec<PathBuf>) -> Self {
+        self.exclude = exclude;
+        self
     }
 
     /// Whether this deleter is in dry-run mode.
@@ -131,6 +141,7 @@ impl Deleter {
 
         for path in &paths {
             safety::check_deletable(path, &self.roots)?;
+            safety::check_not_excluded(path, &self.exclude)?;
         }
 
         // A batch is many small regenerable files; the trash is the wrong home
@@ -182,6 +193,7 @@ impl Deleter {
         // The safety gate runs even on a dry run, so a dry run reliably
         // predicts what an `--apply` run would refuse.
         safety::check_deletable(path, &self.roots)?;
+        safety::check_not_excluded(path, &self.exclude)?;
 
         // A candidate whose trash directory shares its filesystem reclaims
         // nothing when trashed, so purge it instead of reporting a phantom
@@ -398,6 +410,34 @@ mod tests {
 
         assert_eq!(outcome.action, Action::WouldPurge);
         assert!(one.exists() && two.exists());
+    }
+
+    /// An excluded path is refused even on `--apply --purge`, and a batch
+    /// touching one is rejected whole before anything is removed.
+    #[test]
+    fn excluded_paths_are_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let keep = tmp.path().join("keep");
+        let free = tmp.path().join("free");
+        fs::create_dir(&keep).unwrap();
+        fs::write(keep.join("doc.md"), b"x").unwrap();
+        fs::write(&free, b"y").unwrap();
+
+        let deleter = Deleter::new(DeleteMode::Purge, false, vec![tmp.path().to_path_buf()])
+            .with_exclude(vec![keep.clone()]);
+
+        let err = deleter
+            .execute(&path_candidate(keep.join("doc.md")))
+            .unwrap_err();
+        assert_eq!(err.code(), "EXCLUDED_PATH");
+        let err = deleter
+            .execute(&batch_candidate(
+                tmp.path().to_path_buf(),
+                vec![free.clone(), keep.clone()],
+            ))
+            .unwrap_err();
+        assert_eq!(err.code(), "EXCLUDED_PATH");
+        assert!(keep.join("doc.md").exists() && free.exists());
     }
 
     #[test]

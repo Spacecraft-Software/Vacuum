@@ -57,6 +57,7 @@ pub fn run_tui(explicit: &[PathBuf], settings: &Settings, global: &GlobalArgs) -
         agent: agent::is_agent(),
         protocols: term_protocols(global)?,
         theme: theme.theme.clone(),
+        exclude: settings.exclude.clone(),
         ..vacuum_tui::TuiOptions::default()
     };
     let outcome = vacuum_tui::run(roots, &options);
@@ -299,6 +300,7 @@ fn gather(select: &SelectArgs, settings: &Settings) -> CliResult<Gathered> {
         roots: roots.clone(),
         // The flag wins over the config file, which wins over the default.
         stale_days: select.stale_days.unwrap_or(settings.stale_days),
+        exclude: settings.exclude.clone(),
     };
 
     let mut by_category: Vec<(Category, Vec<Candidate>)> = Vec::new();
@@ -311,7 +313,11 @@ fn gather(select: &SelectArgs, settings: &Settings) -> CliResult<Gathered> {
         if !select.cleaners.is_empty() && !select.cleaners.iter().any(|id| id == cleaner.id()) {
             continue;
         }
-        let candidates = cleaner.scan(&ctx)?;
+        let mut candidates = cleaner.scan(&ctx)?;
+        // Excluded paths are never listed or offered; the deleter refuses
+        // them again at removal time (see `run_clean`).
+        candidates
+            .retain(|candidate| !vacuum_core::safety::candidate_excluded(candidate, &ctx.exclude));
         for root in cleaner.extra_roots() {
             if !delete_roots.contains(&root) {
                 delete_roots.push(root);
@@ -534,7 +540,8 @@ pub fn run_clean(
     // The delete allowlist is the scan roots plus whatever the selected cleaners
     // declared they need (e.g. `/tmp` for the temp-file cleaner). The
     // protected-prefix and symlink guards still apply to every path.
-    let deleter = Deleter::new(delete_mode, dry_run, gathered.delete_roots);
+    let deleter = Deleter::new(delete_mode, dry_run, gathered.delete_roots)
+        .with_exclude(settings.exclude.clone());
     // Show a live spinner only for real, interactive work (the CLI Standard §7).
     let show_progress = mode == OutputMode::Human && !global.quiet && !dry_run;
     let (outcomes, reclaimed) = execute_candidates(

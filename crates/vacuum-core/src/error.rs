@@ -35,6 +35,15 @@ pub enum VacuumError {
     #[error("refusing to act on a protected system path: {0}")]
     ProtectedPath(PathBuf),
 
+    /// A delete target is, contains or lies inside a configured `exclude` path.
+    #[error("refusing to act on an excluded path: {path} (excluded: {excluded})")]
+    Excluded {
+        /// The path that would have been removed.
+        path: PathBuf,
+        /// The `exclude` entry it collides with.
+        excluded: PathBuf,
+    },
+
     /// A delete target is a symlink; Vacuum never deletes through symlinks.
     #[error("refusing to delete a symlink: {0}")]
     Symlink(PathBuf),
@@ -64,6 +73,7 @@ impl VacuumError {
             Self::Io { .. } => "IO_ERROR",
             Self::OutsideRoots(_) => "OUTSIDE_ROOTS",
             Self::ProtectedPath(_) => "PROTECTED_PATH",
+            Self::Excluded { .. } => "EXCLUDED_PATH",
             Self::Symlink(_) => "SYMLINK_REFUSED",
             Self::ToolNotFound(_) => "TOOL_NOT_FOUND",
             Self::CommandFailed { .. } => "COMMAND_FAILED",
