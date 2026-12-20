@@ -44,8 +44,10 @@ const MARKERS: &[(&str, &[&str])] = &[
             "CMakeLists.txt",
             "meson.build",
             "Makefile",
+            "makefile",
             "GNUmakefile",
             "configure.ac",
+            "configure.in",
             "build.xml",
             "SConstruct",
             "setup.py",
@@ -56,18 +58,24 @@ const MARKERS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Whether `path`, a directory whose name is in [`BUILD_DIR_NAMES`], is build
-/// output: always for a specific name, and for a generic one only when its
-/// parent holds one of that name's [`MARKERS`].
+/// Whether `path` is build output: its name is in [`BUILD_DIR_NAMES`] and, for
+/// a generic name, its parent holds one of that name's [`MARKERS`] as a regular
+/// file (a directory named `Makefile` is not a build file).
+///
+/// The scan walks into a directory this rejects, so real output nested in a
+/// content `build/` (its own `node_modules/`, say) is still found.
 fn is_build_output(path: &std::path::Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
+    if !BUILD_DIR_NAMES.contains(&name) {
+        return false;
+    }
     let Some((_, markers)) = MARKERS.iter().find(|(generic, _)| *generic == name) else {
         return true;
     };
     path.parent()
-        .is_some_and(|parent| markers.iter().any(|marker| parent.join(marker).exists()))
+        .is_some_and(|parent| markers.iter().any(|marker| parent.join(marker).is_file()))
 }
 
 /// Finds regenerable developer build artifacts (`target/`, `node_modules`, …).
@@ -91,13 +99,8 @@ impl Cleaner for BuildArtifacts {
         let mut candidates = Vec::new();
 
         for root in &ctx.roots {
-            let hits = find_pruned_dirs(root, |name| BUILD_DIR_NAMES.contains(&name));
-            for path in hits {
-                // `target` and `build` only beside a build file; see MARKERS.
-                if !is_build_output(&path) {
-                    continue;
-                }
-
+            // `target` and `build` only beside a build file; see MARKERS.
+            for path in find_pruned_dirs(root, is_build_output) {
                 let bytes = dir_size(&path);
                 if bytes == 0 {
                     continue;
@@ -180,6 +183,8 @@ mod tests {
             "build.gradle.kts",
             "CMakeLists.txt",
             "meson.build",
+            "makefile",
+            "configure.in",
             "package.json",
         ] {
             let tmp = tempfile::tempdir().unwrap();
@@ -192,6 +197,40 @@ mod tests {
             let found = BuildArtifacts.scan(&ctx).unwrap();
             assert_eq!(found.len(), 1, "no candidate beside {marker}");
         }
+    }
+
+    /// A directory that merely carries a build file's name is not one.
+    #[test]
+    fn a_directory_named_like_a_build_file_is_not_a_marker() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("proj");
+        fs::create_dir_all(proj.join("Makefile")).unwrap();
+        fs::create_dir_all(proj.join("build")).unwrap();
+        fs::write(proj.join("build/page.md"), vec![b'x'; 4096]).unwrap();
+
+        let ctx = ScanContext::new(vec![tmp.path().to_path_buf()]);
+        let found = BuildArtifacts.scan(&ctx).unwrap();
+        assert!(found.is_empty(), "unexpected candidates: {found:?}");
+    }
+
+    /// A rejected `build/` is walked, so output nested inside it is found.
+    #[test]
+    fn finds_output_nested_in_a_content_build_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let nested = tmp.path().join("repo/build/tools/node_modules");
+        fs::create_dir_all(nested.join("pkg")).unwrap();
+        fs::write(nested.join("pkg/index.js"), vec![0_u8; 4096]).unwrap();
+
+        let ctx = ScanContext::new(vec![tmp.path().to_path_buf()]);
+        let found = BuildArtifacts.scan(&ctx).unwrap();
+        let paths: Vec<_> = found
+            .iter()
+            .filter_map(|c| match &c.target {
+                Target::Path { path } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(paths, vec![nested]);
     }
 
     /// Names that are specific to one tool need no marker.
