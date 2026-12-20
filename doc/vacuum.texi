@@ -681,6 +681,14 @@ Regenerable build output: Rust @file{target/} (with a sibling
 @file{Cargo.toml}), @file{node_modules}, @file{dist}, @file{build},
 @file{__pycache__}, and similar.
 
+The generic names @file{target} and @file{build} count only beside a file
+that shows a build system made them: @file{Cargo.toml} for @file{target/};
+for @file{build/}, a Gradle, CMake, Meson, Make, Autoconf, Ant, SCons,
+Python, Node or Dart/Flutter build file (@file{build.gradle},
+@file{CMakeLists.txt}, @file{meson.build}, @file{Makefile},
+@file{package.json}, @file{pubspec.yaml} and the like). A @file{build/}
+directory of documents with no such file beside it is left alone.
+
 This category additionally offers a @emph{prune} of dead build units from
 @emph{inside} a Cargo @file{target/} directory you wish to keep, so that a
 project still in use retains its warm incremental cache instead of paying for a

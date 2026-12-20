@@ -116,13 +116,15 @@ pub fn top_consumers(root: &Path, limit: usize) -> Result<Vec<Usage>> {
     Ok(entries)
 }
 
-/// Find directories whose base name satisfies `matches`, pruning matched
-/// subtrees so a match's interior is never descended into.
+/// Find directories that satisfy `matches`, pruning matched subtrees so a
+/// match's interior is never descended into.
 ///
-/// Pruning means a matched `target/` is recorded but not walked, so a
-/// `node_modules/` nested inside it is never double-counted. Symlinked
-/// directories are skipped entirely.
-pub fn find_pruned_dirs(root: &Path, matches: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+/// `matches` receives the full path, so it can look beside the directory (a
+/// `Cargo.toml` next to `target/`, say). Pruning means a matched `target/` is
+/// recorded but not walked, so a `node_modules/` nested inside it is never
+/// double-counted; a directory `matches` rejects is walked like any other.
+/// Symlinked directories are skipped entirely.
+pub fn find_pruned_dirs(root: &Path, matches: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut stack = vec![root.to_path_buf()];
 
@@ -138,11 +140,7 @@ pub fn find_pruned_dirs(root: &Path, matches: impl Fn(&str) -> bool) -> Vec<Path
                 continue;
             }
             let path = entry.path();
-            let is_match = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(&matches);
-            if is_match {
+            if matches(&path) {
                 // Record the match and prune: do not descend into it.
                 found.push(path);
             } else {
@@ -250,8 +248,9 @@ mod tests {
         // should be reported, because matches are pruned.
         write(&tmp.path().join("proj/target/node_modules/dep/x"), 1);
         write(&tmp.path().join("proj/Cargo.toml"), 1);
-        let hits = find_pruned_dirs(tmp.path(), |name| {
-            name == "target" || name == "node_modules"
+        let hits = find_pruned_dirs(tmp.path(), |path| {
+            path.file_name()
+                .is_some_and(|name| name == "target" || name == "node_modules")
         });
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].file_name().unwrap(), "target");

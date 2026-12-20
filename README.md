@@ -15,7 +15,7 @@ The Steelbore Standard.
 
 | Category | Examples | Risk |
 |----------|----------|------|
-| **Dev build artifacts** | Rust `target/`, `node_modules`, `.next`, `dist`, `build`, `__pycache__` — plus a native prune of dead units *inside* a `target/` you want to keep | Safe — fully regenerable |
+| **Dev build artifacts** | Rust `target/`, `node_modules`, `.next`, `dist`, `build` (beside a build file), `__pycache__` — plus a native prune of dead units *inside* a `target/` you want to keep | Safe — fully regenerable |
 | **Package-manager garbage** | `nix-collect-garbage -d` (user and system-wide), unused Flatpak runtimes, `journalctl --vacuum-time`, `systemd-tmpfiles --clean`, podman/docker prune | Low — reclaimed by each tool |
 | **App / user caches** | `~/.cache`, browser caches, regenerable model blobs | Low |
 | **Stale temp files** | Entries under `/tmp`, `/var/tmp`, `$TMPDIR` that are yours and untouched for 7+ days | Low — never touches live session state |
