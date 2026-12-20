@@ -55,6 +55,8 @@ current item) or quits a scan.
 Default scan roots persist in a TOML file (`roots = ["~/projects", …]`) at
 `--config`/`VACUUM_CONFIG`, else `$XDG_CONFIG_HOME/vacuum/config.toml`. Default-root
 precedence: CLI paths/`--root` > `VACUUM_ROOTS` env > config `roots` > `$HOME`.
+An `exclude = [...]` list in the same file names paths never offered or
+removed (inside or containing them); deleting one fails with `EXCLUDED_PATH`.
 These apply to `scan`, `list`, `clean`, and `tui`; `empty-trash` ignores them (it
 acts on the OS trash, not a scan root).
 

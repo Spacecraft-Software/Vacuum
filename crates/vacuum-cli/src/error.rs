@@ -265,6 +265,13 @@ impl From<VacuumError> for CliError {
                 "vacuum scan ~   # operate under $HOME; system paths are refused by design"
                     .to_owned(),
             ),
+            VacuumError::Excluded { excluded, .. } => (
+                4,
+                format!(
+                    "vacuum describe   # {} is in the config file's exclude list; remove it there to allow this",
+                    excluded.display()
+                ),
+            ),
             VacuumError::Symlink(_) => (
                 4,
                 "vacuum clean --root <real-target>   # Vacuum never deletes through symlinks"

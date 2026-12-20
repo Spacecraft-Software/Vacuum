@@ -42,6 +42,9 @@ pub struct Config {
     /// Days of disuse after which a build artifact counts as stale.
     #[serde(default)]
     pub stale_days: Option<u64>,
+    /// Paths never to offer or remove, whatever cleaner finds them.
+    #[serde(default)]
+    pub exclude: Vec<PathBuf>,
     /// The `[accessibility]` table (Standard §18.1, source 3).
     #[serde(default)]
     pub accessibility: AccessibilityConfig,
@@ -137,6 +140,8 @@ pub struct Settings {
     pub roots: Vec<PathBuf>,
     /// Days of disuse after which a build artifact counts as stale.
     pub stale_days: u64,
+    /// The config file's `exclude` paths, `~` expanded.
+    pub exclude: Vec<PathBuf>,
     /// The config file's accessible-mode setting, if it has one.
     pub accessible: Option<bool>,
     /// The config file's theme slug, if it has one.
@@ -181,6 +186,11 @@ pub fn settings(explicit_config: Option<&Path>) -> CliResult<Settings> {
     Ok(Settings {
         roots,
         stale_days: config.stale_days.unwrap_or(DEFAULT_STALE_DAYS),
+        exclude: config
+            .exclude
+            .iter()
+            .map(|path| expand_tilde(path))
+            .collect(),
         accessible: config.accessibility.enabled,
         theme: config.theme.name,
     })
@@ -205,6 +215,22 @@ mod tests {
     fn missing_roots_key_defaults_empty() {
         let config = Config::parse("", Path::new("config.toml")).unwrap();
         assert_eq!(config.roots, Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn parses_exclude_list() {
+        let config =
+            Config::parse("exclude = [\"/a/b\", \"~/c\"]", Path::new("config.toml")).unwrap();
+        assert_eq!(
+            config.exclude,
+            vec![PathBuf::from("/a/b"), PathBuf::from("~/c")]
+        );
+    }
+
+    #[test]
+    fn missing_exclude_is_empty() {
+        let config = Config::parse("", Path::new("config.toml")).unwrap();
+        assert!(config.exclude.is_empty());
     }
 
     #[test]

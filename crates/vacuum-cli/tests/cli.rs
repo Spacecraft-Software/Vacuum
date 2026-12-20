@@ -380,3 +380,71 @@ fn clean_apply_without_yes_is_refused_non_interactively() {
         "a refused clean must not delete anything"
     );
 }
+
+/// A config `exclude` entry hides a candidate from `list` and keeps `clean
+/// --apply --purge` from removing it, while other candidates still go.
+#[test]
+fn config_exclude_hides_and_protects_a_path() {
+    let tmp = sample_tree();
+    let kept = tmp.path().join("proj/target");
+    let other = tmp.path().join("app/node_modules");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("i.js"), vec![0_u8; 4096]).unwrap();
+    let config = tmp.path().join("config.toml");
+    fs::write(
+        &config,
+        format!("exclude = [{:?}]\n", tmp.path().join("proj")),
+    )
+    .unwrap();
+
+    let output = Command::cargo_bin("vacuum")
+        .unwrap()
+        .env("AI_AGENT", "1")
+        .args([
+            "list",
+            "--category",
+            "build-artifacts",
+            "--json",
+            "--config",
+        ])
+        .arg(&config)
+        .arg("--root")
+        .arg(tmp.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        !stdout.contains("proj/target"),
+        "excluded path was listed: {stdout}"
+    );
+    assert!(
+        stdout.contains("node_modules"),
+        "other candidate missing: {stdout}"
+    );
+
+    Command::cargo_bin("vacuum")
+        .unwrap()
+        .args([
+            "clean",
+            "--category",
+            "build-artifacts",
+            "--apply",
+            "--purge",
+            "--yes",
+        ])
+        .arg("--config")
+        .arg(&config)
+        .arg("--root")
+        .arg(tmp.path())
+        .assert()
+        .success();
+    assert!(
+        kept.exists(),
+        "an excluded path must survive clean --apply --purge"
+    );
+    assert!(
+        !other.exists(),
+        "a non-excluded candidate should still be removed"
+    );
+}

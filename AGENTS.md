@@ -86,7 +86,9 @@ removal.
 - Config (scanning commands `scan`/`list`/`clean`/`tui`; `empty-trash` exempt): default roots
   come from `--config`/`VACUUM_CONFIG` (TOML, `roots = [...]`), else
   `$XDG_CONFIG_HOME/vacuum/config.toml`. Precedence for default roots:
-  CLI paths/`--root` > `VACUUM_ROOTS` env > config `roots` > `$HOME`.
+  CLI paths/`--root` > `VACUUM_ROOTS` env > config `roots` > `$HOME`. Config `exclude`
+  (paths, `~` expanded) drops every candidate inside or containing an entry, in the CLI
+  and the TUI, and `Deleter::with_exclude` refuses them again (`EXCLUDED_PATH`, exit 4).
 - JSON envelope: `{ metadata, data }` with maintainer + website; UTC `Z` timestamps;
   compact when piped, pretty on a TTY; optional fields omitted when absent.
 - Errors (machine mode): `{ "error": { code, exit_code, message, hint, timestamp,
@@ -99,7 +101,8 @@ removal.
 
 ## Safety invariants (do not weaken)
 - Dry-run default; `--apply` required to act; trash unless `--purge`.
-- Root allowlist (`$HOME` + explicit args); system-path denylist; no symlink-follow on delete;
+- Root allowlist (`$HOME` + explicit args); config `exclude` paths refused at delete time,
+  not only hidden at scan time; system-path denylist; no symlink-follow on delete;
   never delete source files; privileged GC prints `sudo`, never escalates.
 
 ## Local install (daily-drive testing)

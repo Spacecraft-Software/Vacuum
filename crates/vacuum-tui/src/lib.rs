@@ -88,6 +88,8 @@ pub struct TuiOptions {
     pub probe_timeout: Duration,
     /// The colors, resolved by the caller from the system theme (§11.6).
     pub theme: Theme,
+    /// Paths never to offer or remove (the config file's `exclude` key).
+    pub exclude: Vec<PathBuf>,
 }
 
 impl Default for TuiOptions {
@@ -98,6 +100,7 @@ impl Default for TuiOptions {
             protocols: ProtocolOverrides::default(),
             probe_timeout: DEFAULT_PROBE_TIMEOUT,
             theme: Theme::default(),
+            exclude: Vec::new(),
         }
     }
 }
@@ -117,7 +120,13 @@ pub fn run(roots: Vec<PathBuf>, options: &TuiOptions) -> anyhow::Result<Protocol
     // before the first `event::poll`, so crossterm never sees the replies.
     let term = TermSession::start(options);
     let report = term.report().clone();
-    let mut app = App::new(roots, term, options.accessible, options.theme.clone());
+    let mut app = App::new(
+        roots,
+        options.exclude.clone(),
+        term,
+        options.accessible,
+        options.theme.clone(),
+    );
     let result = app.event_loop(&mut terminal);
     // Protocol modes first (the keyboard stack lives on the alternate screen),
     // then ratatui leaves the alternate screen and raw mode.
@@ -258,6 +267,8 @@ struct App {
     /// temp-file candidate under `/tmp` can be acted on while every other guard
     /// stays in force.
     delete_roots: Vec<PathBuf>,
+    /// Paths never offered or removed; see [`TuiOptions::exclude`].
+    exclude: Vec<PathBuf>,
     candidates: Vec<Candidate>,
     selected: Vec<bool>,
     rows: Vec<Row>,
@@ -276,10 +287,17 @@ struct App {
 }
 
 impl App {
-    fn new(roots: Vec<PathBuf>, term: TermSession, accessible: bool, theme: Theme) -> Self {
+    fn new(
+        roots: Vec<PathBuf>,
+        exclude: Vec<PathBuf>,
+        term: TermSession,
+        accessible: bool,
+        theme: Theme,
+    ) -> Self {
         let mut app = Self {
             delete_roots: roots.clone(),
             roots,
+            exclude,
             candidates: Vec::new(),
             selected: Vec::new(),
             rows: Vec::new(),
@@ -442,7 +460,11 @@ impl App {
     /// it completes (`None` leaves the current status untouched).
     fn start_scan(&mut self, ready_status: Option<String>) {
         let cancel = Arc::new(AtomicBool::new(false));
-        let rx = spawn_scan(self.roots.clone(), Arc::clone(&cancel));
+        let rx = spawn_scan(
+            self.roots.clone(),
+            self.exclude.clone(),
+            Arc::clone(&cancel),
+        );
         self.job = Some(Job {
             kind: JobKind::Scan,
             rx,
@@ -475,7 +497,8 @@ impl App {
             DeleteMode::Trash
         };
         let verb = if self.purge { "Removing" } else { "Trashing" };
-        let deleter = Deleter::new(mode, false, self.delete_roots.clone());
+        let deleter =
+            Deleter::new(mode, false, self.delete_roots.clone()).with_exclude(self.exclude.clone());
         let cancel = Arc::new(AtomicBool::new(false));
         let rx = spawn_delete(items, deleter, verb, Arc::clone(&cancel));
         self.job = Some(Job {
@@ -1096,10 +1119,17 @@ fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
 /// Spawn a worker that scans `roots`, streaming per-category progress and the
 /// final candidate list. The thread is abandoned on quit; send failures (a
 /// dropped receiver) are ignored. `cancel` stops it before the next cleaner.
-fn spawn_scan(roots: Vec<PathBuf>, cancel: Arc<AtomicBool>) -> Receiver<Progress> {
+fn spawn_scan(
+    roots: Vec<PathBuf>,
+    exclude: Vec<PathBuf>,
+    cancel: Arc<AtomicBool>,
+) -> Receiver<Progress> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let ctx = ScanContext::new(roots.clone());
+        let ctx = ScanContext {
+            exclude,
+            ..ScanContext::new(roots.clone())
+        };
         let mut delete_roots = roots;
         // Several cleaners can share a category, so results are collected first
         // and only then turned into rows — one header per category, not one per
@@ -1118,7 +1148,10 @@ fn spawn_scan(roots: Vec<PathBuf>, cancel: Arc<AtomicBool>) -> Receiver<Progress
                 total,
             });
             match cleaner.scan(&ctx) {
-                Ok(items) => {
+                Ok(mut items) => {
+                    items.retain(|item| {
+                        !vacuum_core::safety::candidate_excluded(item, &ctx.exclude)
+                    });
                     for root in cleaner.extra_roots() {
                         if !delete_roots.contains(&root) {
                             delete_roots.push(root);

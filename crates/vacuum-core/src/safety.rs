@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::cleaner::{Candidate, Target};
 use crate::error::{Result, VacuumError};
 
 /// Path prefixes Vacuum will never delete under, regardless of the root list.
@@ -77,11 +78,84 @@ pub fn check_deletable(path: &Path, roots: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
+/// The `exclude` entry that removing `path` would touch, if any.
+///
+/// Removing `path` touches an excluded location when `path` lies inside it,
+/// and also when `path` *contains* it: deleting a parent directory would take
+/// the excluded subtree with it. Both sides are compared resolved (symlinks in
+/// the ancestry followed) when they exist, and as given otherwise, so an
+/// exclusion still holds for a path that has not been created yet.
+pub fn excluded_by<'a>(path: &Path, exclude: &'a [PathBuf]) -> Option<&'a Path> {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    exclude.iter().map(PathBuf::as_path).find(|excluded| {
+        let excluded_real =
+            std::fs::canonicalize(excluded).unwrap_or_else(|_| excluded.to_path_buf());
+        real.starts_with(&excluded_real) || excluded_real.starts_with(&real)
+    })
+}
+
+/// Refuse `path` if removing it would touch an `exclude` entry.
+///
+/// # Errors
+///
+/// Returns [`VacuumError::Excluded`] naming the colliding entry.
+pub fn check_not_excluded(path: &Path, exclude: &[PathBuf]) -> Result<()> {
+    match excluded_by(path, exclude) {
+        Some(excluded) => Err(VacuumError::Excluded {
+            path: path.to_path_buf(),
+            excluded: excluded.to_path_buf(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Whether acting on `candidate` would touch an `exclude` entry.
+///
+/// Used to drop such candidates right after a scan, so they are never listed
+/// or offered. Command candidates name no path and are never excluded.
+pub fn candidate_excluded(candidate: &Candidate, exclude: &[PathBuf]) -> bool {
+    if exclude.is_empty() {
+        return false;
+    }
+    match &candidate.target {
+        Target::Path { path } => excluded_by(path, exclude).is_some(),
+        Target::Batch { root, paths } => {
+            excluded_by(root, exclude).is_some()
+                || paths
+                    .iter()
+                    .any(|path| excluded_by(path, exclude).is_some())
+        }
+        Target::Command { .. } => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
 
-    use super::{DENY_PREFIXES, check_deletable};
+    use super::{DENY_PREFIXES, check_deletable, check_not_excluded, excluded_by};
+
+    #[test]
+    fn exclusion_covers_inside_and_containing_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let keep = tmp.path().join("repo/android-skills");
+        fs::create_dir_all(keep.join("x/build")).unwrap();
+        let exclude = vec![keep.clone()];
+
+        // Inside the excluded tree.
+        assert!(excluded_by(&keep.join("x/build"), &exclude).is_some());
+        // A parent whose removal would take the excluded tree with it.
+        assert!(excluded_by(&tmp.path().join("repo"), &exclude).is_some());
+        // A sibling is unaffected.
+        fs::create_dir_all(tmp.path().join("repo/other")).unwrap();
+        assert!(excluded_by(&tmp.path().join("repo/other"), &exclude).is_none());
+        // A name that merely shares a prefix is unaffected (component match).
+        fs::create_dir_all(tmp.path().join("repo/android-skills-old")).unwrap();
+        assert!(excluded_by(&tmp.path().join("repo/android-skills-old"), &exclude).is_none());
+
+        let err = check_not_excluded(&keep.join("x/build"), &exclude).unwrap_err();
+        assert_eq!(err.code(), "EXCLUDED_PATH");
+    }
 
     #[test]
     fn allows_path_within_root() {
