@@ -326,8 +326,9 @@ exclude = ["~/projects/docs-site/build", "/data/scratch/keep"]
 @end example
 
 The @code{exclude} key lists paths Vacuum must never offer or remove,
-whatever cleaner finds them; a leading @code{~} expands as for @code{roots}.
-A candidate is dropped when it lies inside an excluded path or contains one,
+whatever cleaner finds them; a leading @code{~} expands as for @code{roots},
+and a relative entry is read against the directory Vacuum runs in. An entry
+need not exist yet. A candidate is dropped when it lies inside an excluded path or contains one,
 since removing a parent would take the excluded tree with it. The exclusion
 is enforced twice: such candidates never appear in @command{list},
 @command{clean} or the TUI, and the deletion step refuses them again with

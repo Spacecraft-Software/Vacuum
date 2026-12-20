@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn missing_exclude_is_empty() {
         let config = Config::parse("", Path::new("config.toml")).unwrap();
-        assert!(config.exclude.is_empty());
+        assert_eq!(config.exclude, Vec::<PathBuf>::new());
     }
 
     #[test]
